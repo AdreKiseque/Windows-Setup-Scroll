@@ -13,21 +13,30 @@ But it's a little risky to just snag onto any running DllHost instance, since th
 And we can't just start our own DllHost, as they terminate immediately with nothing to do
 So we're starting a service that happens to manifest in a DllHost process, and piggybacking off of it to get rid of Edge safely #>
 Start-Service -Name COMSysApp
-$Parent = Get-CimInstance -ClassName Win32_Service -Filter "Name = 'COMSysApp'" | Get-Process -Id {$_.ProcessId}
+
+# Get the parent process (DllHost from COMSysApp)
+$service = Get-CimInstance -ClassName Win32_Service -Filter "Name = 'COMSysApp'"
+$Parent  = Get-Process -Id $service.ProcessId
+
+# Resolve the actual setup.exe path (wildcard expansion)
+$setupPath = (Get-ChildItem 'C:\Program Files (x86)\Microsoft\Edge\Application\*\Installer\setup.exe' -ErrorAction Stop |
+              Select-Object -First 1).FullName
+
+# Build startup info and launch the uninstaller
 $Startup = New-StartupInfo -ParentProcess $Parent
-Start-ProcessEx 'C:\Program Files (x86)\Microsoft\Edge\Application\*\Installer\setup.exe' -StartupInfo $Startup -ArgumentList @(
-    '--uninstall'
-    '--msedge'
-    '--channel=stable'
-    '--system-level'
-    '--verbose-logging'
-    '--force-uninstall'
+Start-ProcessEx $setupPath -StartupInfo $Startup -ArgumentList @(
+    '--uninstall',
+    '--msedge',
+    '--channel=stable',
+    '--system-level',
+    '--verbose-logging',
+    '--force-uninstall',
     '--delete-profile'
 )
 
 # Now that we're done, reënable the automatic processes (we wouldn't want to miss our WebView2 updates, after all)
-Get-Service -Name edgeupdate | Set-Service -StartupType AutomaticDelayedStart
-Get-Service -Name edgeupdatem | Set-Service -StartupType Manual
+sc.exe config edgeupdate start= delayed-auto
+sc.exe config edgeupdatem start= demand
 Get-ScheduledTask -TaskName MicrosoftEdgeUpdateTaskMachine* | Enable-ScheduledTask
 
 Unregister-ScheduledTask -TaskName 'Remove Edge' -Confirm:$false
